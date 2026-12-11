@@ -2,7 +2,7 @@
 
 Fujifilm-style film simulation recipes for the first-generation Sony ZV-E10 (firmware 2.03), built on top of [ZV-E10-Custom-LUT](https://github.com/dino2048/ZV-E10-Custom-LUT).
 
-Work in progress: recipe translator, slider calibration and in-camera film grain.
+Work in progress. Available now: a recipe translator that turns a Fuji X Weekly style text card into Custom-LUT look and slider values plus native camera settings. Planned: in-camera film grain, Color Chrome and FX Blue.
 
 ## Requirements
 
@@ -13,6 +13,26 @@ Work in progress: recipe translator, slider calibration and in-camera film grain
 Modifying camera firmware can damage the camera and void its warranty. Make a verified eMMC backup with zv-e10-toolkit before any change.
 
 This repository contains no Sony firmware. Files extracted from the camera or from Sony updaters stay local.
+
+## Usage
+
+```sh
+python -m venv .venv
+.venv/Scripts/python -m pip install -r calibration/requirements.txt   # only for calibration tools
+.venv/Scripts/python -m zvfuji recipe.txt        # or pipe the recipe through standard input
+```
+
+The translator itself uses only the standard library. It expects the `fuji-complete-12` bundle from ZV-E10-Custom-LUT on the camera.
+
+## Accuracy
+
+Highlight, Shadow and Color have no published Fujifilm data. `calibration/fit_fuji_steps.py` fits them from Fujifilm in-camera JPEGs embedded in RAF files (`calibration/data/fuji_tone_samples.json`) against an exact model of the Custom-LUT sliders, and writes `zvfuji/data/fuji_steps.json`. Shadow is measured; Highlight is estimated from limited data; Color, white-balance shift, DR and noise reduction use documented approximations. The card lists effects the camera cannot render yet and any value clamped to a control's range.
+
+## Structure
+
+- `zvfuji/`: recipe parser, translation and command line
+- `calibration/`: Custom-LUT slider model and the Fuji step fit
+- `tests/`: translator tests (`python -m unittest discover -s tests`); calibration tests run from `calibration/`
 
 ## License
 
