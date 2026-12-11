@@ -1,0 +1,55 @@
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from zvfuji.cli import format_card, main
+from zvfuji.recipe import Recipe
+from zvfuji.translate import translate
+
+STEPS = {'shadow_per_step': -2.0, 'highlight_per_step': 3.0, 'color_per_step': 1.12}
+
+
+class FormatCardTest(unittest.TestCase):
+    def test_card_lists_custom_tab_camera_menu_and_pending_effects(self):
+        recipe = Recipe(name='Test', film='Classic Chrome', shadow=1.0, color=2, grain_strength='Weak',
+                        wb_mode='Daylight', wb_red=2, wb_blue=-5)
+        card = format_card(recipe, translate(recipe, STEPS))
+        self.assertIn('Test (Classic Chrome)', card)
+        self.assertIn('Look: Classic Chrome', card)
+        self.assertIn('Shadows -2', card)
+        self.assertIn('Saturation +2', card)
+        self.assertIn('White balance: Daylight, shift A4 G1', card)
+        self.assertIn('Grain Weak, Small', card)
+
+    def test_card_omits_empty_sections(self):
+        card = format_card(Recipe(name='Plain'), translate(Recipe(), STEPS))
+        self.assertNotIn('Not rendered', card)
+        self.assertNotIn('Warnings', card)
+
+
+class MainTest(unittest.TestCase):
+    def run_main(self, text):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'recipe.txt'
+            path.write_text(text, encoding='utf-8')
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main([str(path)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_prints_the_card_for_a_recipe_file(self):
+        code, out, _ = self.run_main('Film Simulation: Velvia\nShadow: +1\n')
+        self.assertEqual(code, 0)
+        self.assertIn('Look: Velvia', out)
+
+    def test_invalid_recipe_exits_with_an_error_message(self):
+        code, out, err = self.run_main('Film Simulation: Kodak Gold\n')
+        self.assertEqual(code, 2)
+        self.assertEqual(out, '')
+        self.assertIn('Kodak Gold', err)
+
+
+if __name__ == '__main__':
+    unittest.main()
