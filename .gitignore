@@ -29,3 +29,15 @@ backups/
 .venv/
 __pycache__/
 *.pyc
+
+# Photos and renders: personal images, never published
+RAF/
+*.raf
+*.RAF
+*.xmp
+*.tif
+*.tiff
+calibration/fuji-renders/
+
+# Tool state
+.impeccable/
