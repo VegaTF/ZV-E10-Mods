@@ -141,8 +141,11 @@ static void grain_strip(const grain_job *job, uint8_t *ys, uint8_t *cs, int stri
                     n++;
                 }
             }
-            crow[x] = (uint8_t)((sum_cb + n / 2u) / n);
-            crow[x + 1] = (uint8_t)((sum_cr + n / 2u) / n);
+            /* n is 1, 2 or 4: shift instead of dividing (Cortex-A5 has no divide instruction). */
+            uint32_t shift = n == 4u ? 2u : n == 2u ? 1u : 0u;
+            uint32_t round = (1u << shift) >> 1;
+            crow[x] = (uint8_t)((sum_cb + round) >> shift);
+            crow[x + 1] = (uint8_t)((sum_cr + round) >> shift);
         }
     }
 }

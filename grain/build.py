@@ -73,11 +73,25 @@ def check_outputs_with_pillow(outputs: Path) -> int:
     return 1 if bad else 0
 
 
-def arm() -> None:
+def llvm_tool(name: str) -> str:
+    return str(Path(clang()).with_name(name + Path(clang()).suffix))
+
+
+def arm() -> int:
+    """Thumb-2 PIC object; fails if it needs any symbol from outside (libc, libgcc division helpers)."""
     OUT.mkdir(exist_ok=True)
+    obj = OUT / 'zvgrain-armv7.o'
     run([clang(), '--target=armv7a-linux-gnueabi', '-mcpu=cortex-a5', '-mthumb', '-mfpu=vfpv3-d16',
          '-mfloat-abi=softfp', '-ffreestanding', '-fno-builtin', '-nostdlib', '-fPIC', '-std=c99', '-O2',
-         *WARNINGS, *VENDOR, '-c', *SOURCES, '-o', OUT / 'zvgrain-armv7.o'])
+         *WARNINGS, *VENDOR, '-c', *SOURCES, '-o', obj])
+    undefined = subprocess.run([llvm_tool('llvm-nm'), '--undefined-only', obj],
+                               capture_output=True, text=True, check=True).stdout.split()
+    undefined = [name for name in undefined if name != 'U']
+    if undefined:
+        print(f'FAIL: {obj.name} needs external symbols: {", ".join(undefined)}')
+        return 1
+    print(f'ok: {obj.name} is self-contained')
+    return 0
 
 
 if __name__ == '__main__':
@@ -85,6 +99,6 @@ if __name__ == '__main__':
     if target == 'test':
         sys.exit(test(sys.argv[2:]))
     if target == 'arm':
-        arm()
+        sys.exit(arm())
     else:
         sys.exit(__doc__)
