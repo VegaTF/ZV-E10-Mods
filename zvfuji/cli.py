@@ -21,7 +21,7 @@ def format_card(recipe: Recipe, settings: Settings) -> str:
         '',
         'Custom tab (Picture Profile off)',
         f'  Look: {settings.look}',
-        f'  {sliders} | Strength {settings.custom["strength"]}',
+        f'  {sliders} | Strength {settings.custom["strength"] * 10}%',
         '',
         'Camera menu',
         f'  White balance: {camera["white_balance"]}{shift}',

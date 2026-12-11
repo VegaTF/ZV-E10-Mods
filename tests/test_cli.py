@@ -20,6 +20,7 @@ class FormatCardTest(unittest.TestCase):
         self.assertIn('Look: Classic Chrome', card)
         self.assertIn('Shadows -2', card)
         self.assertIn('Saturation +2', card)
+        self.assertIn('Strength 100%', card)
         self.assertIn('White balance: Daylight, shift A4 G1', card)
         self.assertIn('Grain Weak, Small', card)
 
