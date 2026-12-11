@@ -1,0 +1,127 @@
+"""Fit Fuji Highlight/Shadow steps to Custom-LUT slider units from measured tone curves.
+
+Reads calibration/data/fuji_tone_samples.json and writes zvfuji/data/fuji_steps.json.
+Custom-LUT tone deltas use the continuous form of zvc_tone_ordinate (see customlut_model.py).
+"""
+import json
+import statistics
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES_PATH = ROOT / 'calibration' / 'data' / 'fuji_tone_samples.json'
+OUTPUT_PATH = ROOT / 'zvfuji' / 'data' / 'fuji_steps.json'
+
+MID_LUMA = 0.46
+WHITE_LUMA = 0.95
+CODE_MAX = 1023
+PIVOT = 471
+# Fuji Color step as a chroma scale; prism-research fuji_recipe.py heuristic, unvalidated.
+FUJI_COLOR_CHROMA_PER_STEP = 0.07
+# Custom-LUT saturation gain per slider step: (1024 + 64*s) / 1024.
+CUSTOMLUT_CHROMA_PER_STEP = 64 / 1024
+
+
+def slider_delta(zone: str, luma: float, value: float) -> float:
+    """Output change, in luma units, that a Custom-LUT tone slider applies at a given luma."""
+    x = luma * CODE_MAX
+    if zone == 'shadows':
+        bump = x * (PIVOT - x) if x < PIVOT else 0.0
+    else:
+        bump = (x - PIVOT) * (CODE_MAX - x) if x >= PIVOT else 0.0
+    return value * bump / 4096 / CODE_MAX
+
+
+def fit_slider(zone: str, points: list[tuple[float, float]]) -> tuple[float, float]:
+    """Least-squares slider value reproducing measured (luma, delta) points, and RMS residual."""
+    unit = [(slider_delta(zone, y, 1.0), d) for y, d in points]
+    value = sum(u * d for u, d in unit) / sum(u * u for u, _ in unit)
+    rms = (sum((value * u - d) ** 2 for u, d in unit) / len(unit)) ** 0.5
+    return value, rms
+
+
+def zone_points(zone: str, reference: list, sample: list) -> list[tuple[float, float]]:
+    """(reference luma, sample - reference) pairs inside a tone zone, skipping missing bins."""
+    inside = (lambda y: y < MID_LUMA) if zone == 'shadows' else (lambda y: MID_LUMA < y < WHITE_LUMA)
+    return [(r, round(s - r, 4)) for r, s in zip(reference, sample)
+            if r is not None and s is not None and inside(r)]
+
+
+def _interp(x: float, xs: list[float], ys: list[float]) -> float:
+    for (x0, y0), (x1, y1) in zip(zip(xs, ys), zip(xs[1:], ys[1:])):
+        if x0 <= x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return ys[0] if x < xs[0] else ys[-1]
+
+
+def dr200_reference(grid: list[float], base: list[float], white_ev: float) -> list[float]:
+    """DR100 curve with one more stop of highlight range: same below mid, shoulder stretched."""
+    factor = white_ev / (white_ev + 1)
+    return [b if ev <= 0 else _interp(ev * factor, grid, base) for ev, b in zip(grid, base)]
+
+
+def white_point_ev(grid: list[float], base: list[float]) -> float:
+    """EV where the base curve reaches WHITE_LUMA, extrapolating the last segment if needed."""
+    pairs = [(g, b) for g, b in zip(grid, base) if b is not None]
+    for (g0, b0), (g1, b1) in zip(pairs, pairs[1:]):
+        if b0 <= WHITE_LUMA <= b1:
+            return g0 + (g1 - g0) * (WHITE_LUMA - b0) / (b1 - b0)
+    (g0, b0), (g1, b1) = pairs[-2:]
+    return g1 + (WHITE_LUMA - b1) * (g1 - g0) / (b1 - b0)
+
+
+def slope_through_origin(pairs: list[tuple[float, float]]) -> float:
+    return sum(x * y for x, y in pairs) / sum(x * x for x, _ in pairs)
+
+
+def _mean_curve(curves: list[list]) -> list:
+    out = []
+    for values in zip(*curves):
+        present = [v for v in values if v is not None]
+        out.append(sum(present) / len(present) if present else None)
+    return out
+
+
+def fit(doc: dict) -> dict:
+    grid = doc['ev_grid']
+    neutral = [s for s in doc['samples'] if s['highlight'] == s['shadow'] == 0 and s['dr'] == 100]
+    base = _mean_curve([s['jpeg_luma'] for s in neutral])
+    white_ev = white_point_ev(grid, base)
+    evidence = {'shadows': [], 'highlights': []}
+    for sample in doc['samples']:
+        if sample in neutral:
+            continue
+        reference = base if sample['dr'] == 100 else dr200_reference(grid, base, white_ev)
+        for zone, step in (('shadows', sample['shadow']), ('highlights', sample['highlight'])):
+            if step == 0:
+                continue
+            value, rms = fit_slider(zone, zone_points(zone, reference, sample['jpeg_luma']))
+            evidence[zone].append({'sample': sample['id'], 'fuji_step': step, 'slider': round(value, 3),
+                                   'per_step': round(value / step, 3), 'rms_luma': round(rms, 4),
+                                   'dr_corrected': sample['dr'] != 100})
+    shadow_k = slope_through_origin([(e['fuji_step'], e['slider']) for e in evidence['shadows']])
+    # Fuji documents Highlight and Shadow as mirror controls; the mirrored shadow slope is one more estimate.
+    highlight_candidates = [e['per_step'] for e in evidence['highlights']] + [-shadow_k]
+    return {
+        'shadow_per_step': round(shadow_k, 3),
+        'highlight_per_step': round(statistics.median(highlight_candidates), 3),
+        'color_per_step': round(FUJI_COLOR_CHROMA_PER_STEP / CUSTOMLUT_CHROMA_PER_STEP, 3),
+        'white_point_ev': round(white_ev, 3),
+        'evidence': evidence,
+        'highlight_candidates': [round(c, 3) for c in highlight_candidates],
+        'notes': {
+            'shadow': 'Least-squares slope over measured samples; Fuji +1 darkens, Custom-LUT +1 lifts, hence negative.',
+            'highlight': 'Median of per-sample slopes and the mirrored shadow slope; DR200 samples corrected by stretching the DR100 shoulder one stop.',
+            'color': 'No Fuji measurement: prism heuristic of 0.07 chroma per step over Custom-LUT 1/16 per step.',
+        },
+    }
+
+
+def main() -> None:
+    result = fit(json.loads(SAMPLES_PATH.read_text()))
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT_PATH.write_text(json.dumps(result, indent=1) + '\n')
+    print(json.dumps({k: v for k, v in result.items() if k != 'notes'}, indent=1))
+
+
+if __name__ == '__main__':
+    main()

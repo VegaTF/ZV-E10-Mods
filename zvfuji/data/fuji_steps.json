@@ -1,0 +1,54 @@
+{
+ "shadow_per_step": -1.99,
+ "highlight_per_step": 2.958,
+ "color_per_step": 1.12,
+ "white_point_ev": 2.726,
+ "evidence": {
+  "shadows": [
+   {
+    "sample": "xs20-h1-s1",
+    "fuji_step": 1,
+    "slider": -1.516,
+    "per_step": -1.516,
+    "rms_luma": 0.0027,
+    "dr_corrected": false
+   },
+   {
+    "sample": "xt5-h2-sm2-dr200",
+    "fuji_step": -2,
+    "slider": 4.217,
+    "per_step": -2.109,
+    "rms_luma": 0.0083,
+    "dr_corrected": true
+   }
+  ],
+  "highlights": [
+   {
+    "sample": "xs20-h1-s1",
+    "fuji_step": 1,
+    "slider": 4.078,
+    "per_step": 4.078,
+    "rms_luma": 0.0519,
+    "dr_corrected": false
+   },
+   {
+    "sample": "xt5-h2-sm2-dr200",
+    "fuji_step": 2,
+    "slider": 5.916,
+    "per_step": 2.958,
+    "rms_luma": 0.0195,
+    "dr_corrected": true
+   }
+  ]
+ },
+ "highlight_candidates": [
+  4.078,
+  2.958,
+  1.99
+ ],
+ "notes": {
+  "shadow": "Least-squares slope over measured samples; Fuji +1 darkens, Custom-LUT +1 lifts, hence negative.",
+  "highlight": "Median of per-sample slopes and the mirrored shadow slope; DR200 samples corrected by stretching the DR100 shoulder one stop.",
+  "color": "No Fuji measurement: prism heuristic of 0.07 chroma per step over Custom-LUT 1/16 per step."
+ }
+}
