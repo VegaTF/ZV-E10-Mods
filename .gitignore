@@ -47,3 +47,6 @@ calibration/fuji-public/
 
 # Photos from on-camera tests
 calibration/camera-tests/
+
+# Grain core build outputs
+grain/build/
