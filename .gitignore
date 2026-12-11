@@ -41,3 +41,6 @@ calibration/fuji-renders/
 
 # Tool state
 .impeccable/
+
+# Public CC0 sample RAFs used for calibration
+calibration/fuji-public/
