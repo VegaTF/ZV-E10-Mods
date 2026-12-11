@@ -32,6 +32,10 @@ DRO = {'DR100': 'Off', 'DR200': 'Lv2', 'DR400': 'Lv4', 'Auto': 'Auto'}
 FUJI_WB_LN_PER_STEP = 0.3 / 9 * math.log(2)
 SONY_SHIFT_RANGE = (-7, 7)
 
+# Camera grain modes, in the order of zvgrain's zvg_mode and the grain configuration record.
+GRAIN_MODES = {('Off', 'Small'): 0, ('Off', 'Large'): 0, ('Weak', 'Small'): 1, ('Weak', 'Large'): 2,
+               ('Strong', 'Small'): 3, ('Strong', 'Large'): 4}
+
 
 @dataclass
 class Settings:
@@ -40,6 +44,7 @@ class Settings:
     camera: dict
     pending: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
+    grain_mode: int = 0
 
 
 def load_steps() -> dict:
@@ -100,8 +105,6 @@ def _noise_reduction(level: int) -> str:
 
 def _pending(recipe: Recipe) -> list:
     pending = []
-    if recipe.grain_strength != 'Off':
-        pending.append(f'Grain {recipe.grain_strength}, {recipe.grain_size} (phase 4)')
     if recipe.color_chrome != 'Off':
         pending.append(f'Color Chrome Effect {recipe.color_chrome} (phase 6)')
     if recipe.fx_blue != 'Off':
@@ -132,4 +135,5 @@ def translate(recipe: Recipe, steps: dict | None = None) -> Settings:
         'high_iso_nr': _noise_reduction(recipe.noise_reduction),
         'exposure': recipe.exposure or '0',
     }
-    return Settings(look, custom, camera, _pending(recipe), warnings)
+    grain_mode = GRAIN_MODES[(recipe.grain_strength, recipe.grain_size)]
+    return Settings(look, custom, camera, _pending(recipe), warnings, grain_mode)

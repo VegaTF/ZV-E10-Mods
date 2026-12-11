@@ -5,6 +5,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from zvfuji.cli import format_card, main
+from zvfuji.grain_config import parse_record
 from zvfuji.recipe import Recipe
 from zvfuji.translate import translate
 
@@ -23,7 +24,13 @@ class FormatCardTest(unittest.TestCase):
         self.assertIn('Saturation +2', card)
         self.assertIn('Strength 100%', card)
         self.assertIn('White balance: Daylight, shift A2 G1', card)
-        self.assertIn('Grain Weak, Small', card)
+        self.assertIn('Grain Weak, Small (mode 1)', card)
+
+    def test_grain_moves_to_the_camera_section_once_the_camera_renders_it(self):
+        recipe = Recipe(name='Test', grain_strength='Strong', grain_size='Large')
+        card = format_card(recipe, translate(recipe, STEPS), grain_rendered=True)
+        self.assertIn('Grain file: Strong Large (mode 4)', card)
+        self.assertNotIn('Not rendered', card)
 
     def test_card_omits_empty_sections(self):
         card = format_card(Recipe(name='Plain'), translate(Recipe(), STEPS))
@@ -32,14 +39,28 @@ class FormatCardTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    def run_main(self, text):
+    def run_main(self, text, *options):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'recipe.txt'
             path.write_text(text, encoding='utf-8')
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
-                code = main([str(path)])
+                code = main([str(path), *[o.replace('{dir}', folder) for o in options]])
+            self.written = {p.name: p.read_bytes() for p in Path(folder).glob('*.cfg')}
         return code, out.getvalue(), err.getvalue()
+
+    def test_grain_config_option_writes_the_record_the_camera_reads(self):
+        code, out, err = self.run_main('Film Simulation: Acros\nGrain Effect: Strong, Small\n',
+                                       '--grain-config', '{dir}/zvgrain.cfg')
+        self.assertEqual(code, 0)
+        self.assertIn('Look: Acros', out)
+        self.assertEqual(parse_record(self.written['zvgrain.cfg']), 3)
+        self.assertIn('zvgrain.cfg', err)
+
+    def test_no_record_is_written_for_an_invalid_recipe(self):
+        code, _, _ = self.run_main('Film Simulation: Kodak Gold\n', '--grain-config', '{dir}/zvgrain.cfg')
+        self.assertEqual(code, 2)
+        self.assertEqual(self.written, {})
 
     def test_prints_the_card_for_a_recipe_file(self):
         code, out, _ = self.run_main('Film Simulation: Velvia\nShadow: +1\n')

@@ -74,12 +74,24 @@ class CameraSettingsTest(unittest.TestCase):
         self.assertEqual(camera(noise_reduction=-4)['high_iso_nr'], 'Off')
 
 
+class GrainModeTest(unittest.TestCase):
+    def test_strength_and_size_map_to_the_five_camera_modes(self):
+        def mode(strength, size='Small'):
+            return translate(replace(Recipe(), grain_strength=strength, grain_size=size), STEPS).grain_mode
+        self.assertEqual(mode('Off'), 0)
+        self.assertEqual(mode('Off', 'Large'), 0)
+        self.assertEqual(mode('Weak'), 1)
+        self.assertEqual(mode('Weak', 'Large'), 2)
+        self.assertEqual(mode('Strong'), 3)
+        self.assertEqual(mode('Strong', 'Large'), 4)
+
+
 class PendingFeaturesTest(unittest.TestCase):
     def test_lists_effects_the_camera_cannot_render_yet(self):
         recipe = replace(Recipe(), grain_strength='Weak', color_chrome='Strong', clarity=3)
         pending = translate(recipe, STEPS).pending
-        self.assertEqual(len(pending), 3)
-        self.assertTrue(any('Grain' in p for p in pending))
+        self.assertEqual(len(pending), 2)
+        self.assertFalse(any('Grain' in p for p in pending), 'grain is a mode now, placed by the card')
 
 
 class CalibrationDataTest(unittest.TestCase):

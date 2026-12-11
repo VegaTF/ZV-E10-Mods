@@ -14,7 +14,7 @@ Work in progress. Available now: a recipe translator that turns a Fuji X Weekly 
 | Highlight / Shadow | Shadow measured from Fujifilm JPEGs; Highlight estimated from limited data; slider response measured on the camera; H+4 exceeds the slider |
 | Color | Camera response measured; Fujifilm per-step size is an approximation |
 | White balance and shift, DR, noise reduction | Native camera settings; Sony shift step measured on the camera, Fuji shift step approximate |
-| Film grain | Planned (port of an in-camera JPEG grain stage) |
+| Film grain | Grain core and the four Fujifilm modes working on the PC; translator writes the grain record; camera hook pending |
 | Color Chrome / FX Blue | Planned |
 | Clarity | Not planned |
 | On-camera validation | Tone, saturation and white-balance shift responses measured |
@@ -35,7 +35,10 @@ This repository contains no Sony firmware. Files extracted from the camera or fr
 python -m venv .venv
 .venv/Scripts/python -m pip install -r calibration/requirements.txt   # only for calibration tools
 .venv/Scripts/python -m zvfuji recipe.txt        # or pipe the recipe through standard input
+.venv/Scripts/python -m zvfuji recipe.txt --grain-config zvgrain.cfg   # also write the grain record
 ```
+
+The grain record is one ASCII line, `zvgrain 1 mode N`, where `1` is the format version and `N` the grain mode: 0 Off, 1 Weak Small, 2 Weak Large, 3 Strong Small, 4 Strong Large. An absent or malformed record means Off.
 
 The translator itself uses only the standard library. It expects the `fuji-complete-12` bundle from ZV-E10-Custom-LUT on the camera.
 
@@ -45,7 +48,8 @@ Highlight, Shadow and Color have no published Fujifilm data. `calibration/fit_fu
 
 ## Structure
 
-- `zvfuji/`: recipe parser, translation and command line
+- `zvfuji/`: recipe parser, translation, grain record and command line
+- `grain/`: portable C grain core for camera JPEGs (`python grain/build.py test`), with the vendored MIT FilmPost codec
 - `calibration/`: Custom-LUT slider model and the Fuji step fit
 - `tests/`: translator tests (`python -m unittest discover -s tests`); calibration tests run from `calibration/`
 
