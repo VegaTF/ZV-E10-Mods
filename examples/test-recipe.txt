@@ -1,0 +1,14 @@
+Test recipe 1
+Film Simulation: Classic Chrome
+Dynamic Range: DR100
+Grain Effect: Off
+Color Chrome Effect: Off
+Color Chrome FX Blue: Off
+White Balance: Daylight, +2 Red & -4 Blue
+Highlight: -1
+Shadow: +2
+Color: +2
+Sharpness: 0
+High ISO NR: -2
+Clarity: 0
+Exposure Compensation: 0
