@@ -1,0 +1,31 @@
+# Local agent context
+CLAUDE.md
+AGENTS.md
+.claude/
+contexto/
+
+# Third-party clones (reviewed and used locally, never vendored)
+repos/
+
+# Sony firmware and camera data: proprietary or device-unique, never published
+firmware-*/
+*.exe
+*.cab
+*.dat
+*.elf
+*.so
+*.ko
+*.bin
+*.ARW
+*.arw
+private/
+session/
+sessions/
+backups/
+
+# Environment and tooling
+.env
+.env.*
+.venv/
+__pycache__/
+*.pyc
