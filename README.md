@@ -12,12 +12,12 @@ Work in progress. Available now: a recipe translator that turns a Fuji X Weekly 
 | Recipe translator (`zvfuji`) | Working: text card in, settings card out |
 | Film simulations | 12 looks from Custom-LUT's `fuji-complete-12` bundle; Monochrome and Sepia fall back to Acros |
 | Highlight / Shadow | Shadow measured from Fujifilm JPEGs; Highlight estimated from limited data; slider response measured on the camera; H+4 exceeds the slider |
-| Color | Approximation, no Fujifilm measurement yet |
+| Color | Camera response measured; Fujifilm per-step size is an approximation |
 | White balance and shift, DR, noise reduction | Native camera settings; Sony shift step measured on the camera, Fuji shift step approximate |
 | Film grain | Planned (port of an in-camera JPEG grain stage) |
 | Color Chrome / FX Blue | Planned |
 | Clarity | Not planned |
-| On-camera validation | Tone sliders and white-balance shift measured; Color pending |
+| On-camera validation | Tone, saturation and white-balance shift responses measured |
 
 ## Requirements
 
