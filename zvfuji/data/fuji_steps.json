@@ -1,7 +1,7 @@
 {
  "shadow_per_step": -1.662,
  "highlight_per_step": 2.389,
- "color_per_step": 1.12,
+ "color_per_step": 0.787,
  "sony_wb_ln_per_step": {
   "amber_blue": 0.067,
   "green_magenta": 0.0484
@@ -59,6 +59,6 @@
   "camera_gain": "Measured on the ZV-E10: sliders act this many times stronger than the model; steps are divided by it.",
   "sony_wb": "From ARW white-balance gains, Daylight vs Daylight A3 G1; G-M assumed to leave R/B unchanged.",
   "highlight": "Median of per-sample slopes and the mirrored shadow slope; DR200 samples corrected by stretching the DR100 shoulder one stop.",
-  "color": "No Fuji measurement: prism heuristic of 0.07 chroma per step over Custom-LUT 1/16 per step."
+  "color": "Camera side measured (OKLab chroma ratio at Saturation +4); Fuji side is prism heuristic 0.07 OKLab chroma per step."
  }
 }

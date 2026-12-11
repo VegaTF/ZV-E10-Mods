@@ -18,10 +18,8 @@ MID_LUMA = 0.46
 WHITE_LUMA = 0.95
 CODE_MAX = 1023
 PIVOT = 471
-# Fuji Color step as a chroma scale; prism-research fuji_recipe.py heuristic, unvalidated.
+# Fuji Color step as an OKLab chroma scale; prism-research fuji_recipe.py heuristic, unvalidated.
 FUJI_COLOR_CHROMA_PER_STEP = 0.07
-# Custom-LUT saturation gain per slider step: (1024 + 64*s) / 1024.
-CUSTOMLUT_CHROMA_PER_STEP = 64 / 1024
 
 
 def slider_delta(zone: str, luma: float, value: float) -> float:
@@ -91,6 +89,11 @@ def wb_steps_from_gains(base: list[float], shifted: list[float], amber: int, gre
     }
 
 
+def saturation_per_step(fuji_chroma_per_step: float, chroma_ratio: float, slider: int) -> float:
+    """Custom-LUT saturation steps per Fuji Color step, from the chroma gain measured on the camera."""
+    return fuji_chroma_per_step / ((chroma_ratio - 1) / slider)
+
+
 def slope_through_origin(pairs: list[tuple[float, float]]) -> float:
     return sum(x * y for x, y in pairs) / sum(x * x for x, _ in pairs)
 
@@ -130,7 +133,8 @@ def fit(doc: dict, hardware: dict) -> dict:
     return {
         'shadow_per_step': round(shadow_k / gains['shadows'], 3),
         'highlight_per_step': round(statistics.median(highlight_candidates) / gains['highlights'], 3),
-        'color_per_step': round(FUJI_COLOR_CHROMA_PER_STEP / CUSTOMLUT_CHROMA_PER_STEP, 3),
+        'color_per_step': round(saturation_per_step(FUJI_COLOR_CHROMA_PER_STEP, hardware['saturation']['oklab_chroma_ratio'],
+                                                    hardware['saturation']['slider']), 3),
         'sony_wb_ln_per_step': {k: round(v, 4) for k, v in wb_steps_from_gains(
             wb['daylight'], wb['daylight_a3_g1'], amber=3, green=1).items()},
         'camera_gain': {zone: round(g, 3) for zone, g in gains.items()},
@@ -142,7 +146,7 @@ def fit(doc: dict, hardware: dict) -> dict:
             'camera_gain': 'Measured on the ZV-E10: sliders act this many times stronger than the model; steps are divided by it.',
             'sony_wb': 'From ARW white-balance gains, Daylight vs Daylight A3 G1; G-M assumed to leave R/B unchanged.',
             'highlight': 'Median of per-sample slopes and the mirrored shadow slope; DR200 samples corrected by stretching the DR100 shoulder one stop.',
-            'color': 'No Fuji measurement: prism heuristic of 0.07 chroma per step over Custom-LUT 1/16 per step.',
+            'color': 'Camera side measured (OKLab chroma ratio at Saturation +4); Fuji side is prism heuristic 0.07 OKLab chroma per step.',
         },
     }
 

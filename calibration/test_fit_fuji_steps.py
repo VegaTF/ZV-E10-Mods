@@ -7,6 +7,7 @@ from fit_fuji_steps import (
     hardware_gain,
     fit_slider,
     slider_delta,
+    saturation_per_step,
     slope_through_origin,
     wb_steps_from_gains,
     zone_points,
@@ -63,6 +64,11 @@ class HardwareGainTest(unittest.TestCase):
     def test_wb_step_from_camera_gains(self):
         steps = wb_steps_from_gains([2000, 1024, 2000], [2000 * 1.1, 1024, 2000 / 1.1], amber=1, green=0)
         self.assertAlmostEqual(steps['amber_blue'], 2 * math.log(1.1))
+
+
+class SaturationStepTest(unittest.TestCase):
+    def test_fuji_color_step_in_slider_units_from_measured_chroma_gain(self):
+        self.assertAlmostEqual(saturation_per_step(fuji_chroma_per_step=0.07, chroma_ratio=1.28, slider=4), 1.0)
 
 
 class SlopeTest(unittest.TestCase):

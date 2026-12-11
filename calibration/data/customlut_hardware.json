@@ -82,5 +82,16 @@
    1024,
    1620
   ]
+ },
+ "saturation": {
+  "note": "Two shots 14 s apart, identical exposure and WB (Daylight, no shift), Classic Chrome, other sliders 0. Median OKLab chroma ratio of the JPEGs per pixel (750x500, pixel correlation 0.995), clipped pixels excluded; OKLab L ratio 1.002.",
+  "slider": 4,
+  "oklab_chroma_ratio": 1.356,
+  "by_chroma_band": {
+   "0.03-0.06": 1.403,
+   "0.06-0.10": 1.379,
+   "0.10-0.15": 1.305,
+   "0.15-0.30": 1.234
+  }
  }
 }
