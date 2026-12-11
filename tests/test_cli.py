@@ -8,7 +8,8 @@ from zvfuji.cli import format_card, main
 from zvfuji.recipe import Recipe
 from zvfuji.translate import translate
 
-STEPS = {'shadow_per_step': -2.0, 'highlight_per_step': 3.0, 'color_per_step': 1.12}
+STEPS = {'shadow_per_step': -2.0, 'highlight_per_step': 3.0, 'color_per_step': 1.12,
+         'sony_wb_ln_per_step': {'amber_blue': 0.067, 'green_magenta': 0.0484}}
 
 
 class FormatCardTest(unittest.TestCase):
@@ -21,7 +22,7 @@ class FormatCardTest(unittest.TestCase):
         self.assertIn('Shadows -2', card)
         self.assertIn('Saturation +2', card)
         self.assertIn('Strength 100%', card)
-        self.assertIn('White balance: Daylight, shift A4 G1', card)
+        self.assertIn('White balance: Daylight, shift A2 G1', card)
         self.assertIn('Grain Weak, Small', card)
 
     def test_card_omits_empty_sections(self):

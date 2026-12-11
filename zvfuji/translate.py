@@ -27,12 +27,9 @@ SONY_WB = {
 SONY_KELVIN_RANGE = (2500, 9900)
 DRO = {'DR100': 'Off', 'DR200': 'Lv2', 'DR400': 'Lv4', 'Auto': 'Auto'}
 
-# White-balance shift, as change of ln(R/B) or ln(sqrt(RB)/G) per step.
-# Fuji: 0.3 EV per 9 steps (prism-research heuristic, unvalidated) = 0.0231 per step.
+# Fuji white-balance shift as change of ln(R/B) per step: 0.3 EV per 9 steps
+# (prism-research heuristic, unvalidated). The Sony side is measured (fuji_steps.json).
 FUJI_WB_LN_PER_STEP = 0.3 / 9 * math.log(2)
-# Sony: about 5 mired per A-B step (Sony Help Guide, unverified on ZV-E10) times
-# d ln(R/B)/d mired = c2 * (1/450 nm - 1/600 nm) = 0.008 for a Planckian source; G-M assumed equal.
-SONY_WB_LN_PER_STEP = 5 * 0.008
 SONY_SHIFT_RANGE = (-7, 7)
 
 
@@ -84,10 +81,11 @@ def _white_balance(recipe: Recipe, warnings: list) -> str:
     return f'C.Temp. {kelvin}K'
 
 
-def _wb_shift(recipe: Recipe, warnings: list) -> str:
-    scale = FUJI_WB_LN_PER_STEP / SONY_WB_LN_PER_STEP
-    amber = _clamped((recipe.wb_red - recipe.wb_blue) * scale, SONY_SHIFT_RANGE, 'A-B shift', warnings)
-    magenta = _clamped((recipe.wb_red + recipe.wb_blue) / 2 * scale, SONY_SHIFT_RANGE, 'G-M shift', warnings)
+def _wb_shift(recipe: Recipe, sony_steps: dict, warnings: list) -> str:
+    amber = _clamped((recipe.wb_red - recipe.wb_blue) * FUJI_WB_LN_PER_STEP / sony_steps['amber_blue'],
+                     SONY_SHIFT_RANGE, 'A-B shift', warnings)
+    magenta = _clamped((recipe.wb_red + recipe.wb_blue) / 2 * FUJI_WB_LN_PER_STEP / sony_steps['green_magenta'],
+                       SONY_SHIFT_RANGE, 'G-M shift', warnings)
     parts = []
     if amber:
         parts.append(f'{"A" if amber > 0 else "B"}{abs(amber)}')
@@ -129,7 +127,7 @@ def translate(recipe: Recipe, steps: dict | None = None) -> Settings:
     }
     camera = {
         'white_balance': _white_balance(recipe, warnings),
-        'wb_shift': _wb_shift(recipe, warnings),
+        'wb_shift': _wb_shift(recipe, steps['sony_wb_ln_per_step'], warnings),
         'dro': DRO[recipe.dynamic_range],
         'high_iso_nr': _noise_reduction(recipe.noise_reduction),
         'exposure': recipe.exposure or '0',

@@ -4,7 +4,8 @@ from dataclasses import replace
 from zvfuji.recipe import Recipe
 from zvfuji.translate import load_steps, translate
 
-STEPS = {'shadow_per_step': -2.0, 'highlight_per_step': 3.0, 'color_per_step': 1.12}
+STEPS = {'shadow_per_step': -2.0, 'highlight_per_step': 3.0, 'color_per_step': 1.12,
+         'sony_wb_ln_per_step': {'amber_blue': 0.067, 'green_magenta': 0.0484}}
 
 
 def custom(recipe, steps=STEPS):
@@ -60,8 +61,8 @@ class CameraSettingsTest(unittest.TestCase):
         self.assertEqual(len(settings.warnings), 1)
 
     def test_red_blue_shift_becomes_amber_blue_and_green_magenta(self):
-        self.assertEqual(translate(Recipe(wb_red=2, wb_blue=-5), STEPS).camera['wb_shift'], 'A4 G1')
-        self.assertEqual(translate(Recipe(wb_red=-3, wb_blue=-3), STEPS).camera['wb_shift'], 'G2')
+        self.assertEqual(translate(Recipe(wb_red=2, wb_blue=-5), STEPS).camera['wb_shift'], 'A2 G1')
+        self.assertEqual(translate(Recipe(wb_red=-3, wb_blue=-3), STEPS).camera['wb_shift'], 'G1')
         self.assertEqual(translate(Recipe(), STEPS).camera['wb_shift'], '0')
 
     def test_dynamic_range_and_noise_reduction(self):
