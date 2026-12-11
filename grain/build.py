@@ -1,6 +1,7 @@
 """Build and test the grain core with LLVM clang.
 
     python grain/build.py test     host build + tests on the first local camera JPEG
+    python grain/build.py test -fsanitize=address,undefined -fno-sanitize-recover=undefined
     python grain/build.py arm      freestanding ARMv7 object for the ZV-E10 (Cortex-A5, no NEON)
 """
 import os
@@ -30,6 +31,16 @@ def run(cmd: list) -> None:
         sys.exit('build failed')
 
 
+def runtime_env() -> dict:
+    """Sanitizer runtimes are DLLs next to clang's resource dir on Windows."""
+    env = dict(os.environ)
+    resource = subprocess.run([clang(), '-print-resource-dir'], capture_output=True, text=True).stdout.strip()
+    runtime = Path(resource) / 'lib' / 'windows'
+    if runtime.exists():
+        env['PATH'] = f"{runtime}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
 def test(extra: list) -> int:
     OUT.mkdir(exist_ok=True)
     exe = OUT / ('test_zvgrain' + ('.exe' if os.name == 'nt' else ''))
@@ -39,7 +50,7 @@ def test(extra: list) -> int:
     photos = sorted(FIXTURES.glob('*.JPG')) if FIXTURES.exists() else []
     outputs = OUT / 'outputs'
     outputs.mkdir(exist_ok=True)
-    code = subprocess.run([str(exe)] + ([str(photos[0]), str(outputs)] if photos else [])).returncode
+    code = subprocess.run([str(exe)] + ([str(photos[0]), str(outputs)] if photos else []), env=runtime_env()).returncode
     return code or check_outputs_with_pillow(outputs)
 
 

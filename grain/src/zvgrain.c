@@ -147,6 +147,12 @@ static void grain_strip(const grain_job *job, uint8_t *ys, uint8_t *cs, int stri
     }
 }
 
+/* Byte offsets of each scratch region; computed without touching memory. */
+typedef struct {
+    size_t dec, enc, y_strip, c_strip, x_q8, out, total;
+    int stride;
+} scratch_plan;
+
 typedef struct {
     fp_jdec_ctx_t *dec;
     fp_jenc_ctx_t *enc;
@@ -154,7 +160,6 @@ typedef struct {
     uint8_t *c_strip;
     uint32_t *x_q8;
     uint8_t *out;
-    size_t total;
     int stride;
 } scratch_layout;
 
@@ -162,25 +167,36 @@ static size_t align16(size_t n) {
     return (n + 15u) & ~(size_t)15u;
 }
 
-static scratch_layout layout(const fp_jpeg_info_t *info, size_t budget, uint8_t *base) {
-    scratch_layout l;
+static scratch_plan plan_scratch(const fp_jpeg_info_t *info, size_t budget) {
+    scratch_plan p;
     int mcu_h = info->is_420 ? 16 : 8;
-    l.stride = (info->width + 15) & ~15;
-    size_t off = 0u;
-    l.dec = (fp_jdec_ctx_t *)(void *)(base + off); off += align16(sizeof(fp_jdec_ctx_t));
-    l.enc = (fp_jenc_ctx_t *)(void *)(base + off); off += align16(sizeof(fp_jenc_ctx_t));
-    l.y_strip = base + off; off += align16((size_t)l.stride * (size_t)mcu_h);
-    l.c_strip = base + off; off += align16((size_t)l.stride * 8u);
-    l.x_q8 = (uint32_t *)(void *)(base + off); off += align16((size_t)info->width * sizeof(uint32_t));
-    l.out = base + off; off += align16(budget);
-    l.total = off;
+    p.stride = (info->width + 15) & ~15;
+    p.dec = 0u;
+    p.enc = p.dec + align16(sizeof(fp_jdec_ctx_t));
+    p.y_strip = p.enc + align16(sizeof(fp_jenc_ctx_t));
+    p.c_strip = p.y_strip + align16((size_t)p.stride * (size_t)mcu_h);
+    p.x_q8 = p.c_strip + align16((size_t)p.stride * 8u);
+    p.out = p.x_q8 + align16((size_t)info->width * sizeof(uint32_t));
+    p.total = p.out + align16(budget);
+    return p;
+}
+
+static scratch_layout place_scratch(const scratch_plan *p, uint8_t *base) {
+    scratch_layout l;
+    l.dec = (fp_jdec_ctx_t *)(void *)(base + p->dec);
+    l.enc = (fp_jenc_ctx_t *)(void *)(base + p->enc);
+    l.y_strip = base + p->y_strip;
+    l.c_strip = base + p->c_strip;
+    l.x_q8 = (uint32_t *)(void *)(base + p->x_q8);
+    l.out = base + p->out;
+    l.stride = p->stride;
     return l;
 }
 
 size_t zvg_scratch_bytes(const uint8_t *jpeg, size_t len, size_t budget) {
     fp_jpeg_info_t info;
     if (fp_jpeg_probe(jpeg, len, &info) != 0) return 0u;
-    return layout(&info, budget, (uint8_t *)0).total;
+    return plan_scratch(&info, budget).total;
 }
 
 /* Grain offsets change with the seed so consecutive shots never share a texture. */
@@ -229,8 +245,9 @@ zvg_status zvg_apply(uint8_t *jpeg, size_t len, size_t budget, zvg_mode mode, ui
     fp_jpeg_info_t info;
     if (mode < ZVG_WEAK_SMALL || mode > ZVG_STRONG_LARGE || fp_jpeg_probe(jpeg, len, &info) != 0)
         return ZVG_SKIPPED_UNSUPPORTED;
-    scratch_layout l = layout(&info, budget, (uint8_t *)scratch);
-    if (!scratch || scratch_len < l.total) return ZVG_SKIPPED_NO_MEMORY;
+    scratch_plan plan = plan_scratch(&info, budget);
+    if (!scratch || scratch_len < plan.total) return ZVG_SKIPPED_NO_MEMORY;
+    scratch_layout l = place_scratch(&plan, (uint8_t *)scratch);
 
     grain_job job = {&ZVG_PRESETS[mode - 1], tile, 0, 0u, 0u, info.width, info.is_420};
     place_grain(&job, seed, l.x_q8);
