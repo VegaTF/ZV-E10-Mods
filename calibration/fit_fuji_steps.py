@@ -1,14 +1,17 @@
 """Fit Fuji Highlight/Shadow steps to Custom-LUT slider units from measured tone curves.
 
-Reads calibration/data/fuji_tone_samples.json and writes zvfuji/data/fuji_steps.json.
-Custom-LUT tone deltas use the continuous form of zvc_tone_ordinate (see customlut_model.py).
+Reads calibration/data/fuji_tone_samples.json (Fuji side) and calibration/data/customlut_hardware.json
+(measured camera response), and writes zvfuji/data/fuji_steps.json. Custom-LUT tone deltas use the
+continuous form of zvc_tone_ordinate (see customlut_model.py), scaled by the gain measured on the camera.
 """
 import json
+import math
 import statistics
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLES_PATH = ROOT / 'calibration' / 'data' / 'fuji_tone_samples.json'
+HARDWARE_PATH = ROOT / 'calibration' / 'data' / 'customlut_hardware.json'
 OUTPUT_PATH = ROOT / 'zvfuji' / 'data' / 'fuji_steps.json'
 
 MID_LUMA = 0.46
@@ -69,6 +72,25 @@ def white_point_ev(grid: list[float], base: list[float]) -> float:
     return g1 + (WHITE_LUMA - b1) * (g1 - g0) / (b1 - b0)
 
 
+def hardware_gain(zone: str, value: int, before: list[float], after: list[float]) -> float:
+    """How many times stronger the camera applies a slider than the model predicts, by least squares."""
+    points = zone_points(zone, before, after)
+    pairs = [(slider_delta(zone, y, value), d) for y, d in points]
+    return sum(p * d for p, d in pairs) / sum(p * p for p, _ in pairs)
+
+
+def wb_steps_from_gains(base: list[float], shifted: list[float], amber: int, green: int) -> dict:
+    """Per-step change of ln(R/B) and ln(G/sqrt(RB)) from the camera's own white-balance gains."""
+    def log_ratios(gains):
+        r, g, b = gains
+        return math.log(r / b), math.log(g / math.sqrt(r * b))
+    (rb0, gm0), (rb1, gm1) = log_ratios(base), log_ratios(shifted)
+    return {
+        'amber_blue': abs(rb1 - rb0) / abs(amber) if amber else None,
+        'green_magenta': abs(gm1 - gm0) / abs(green) if green else None,
+    }
+
+
 def slope_through_origin(pairs: list[tuple[float, float]]) -> float:
     return sum(x * y for x, y in pairs) / sum(x * x for x, _ in pairs)
 
@@ -81,7 +103,7 @@ def _mean_curve(curves: list[list]) -> list:
     return out
 
 
-def fit(doc: dict) -> dict:
+def fit(doc: dict, hardware: dict) -> dict:
     grid = doc['ev_grid']
     neutral = [s for s in doc['samples'] if s['highlight'] == s['shadow'] == 0 and s['dr'] == 100]
     base = _mean_curve([s['jpeg_luma'] for s in neutral])
@@ -101,15 +123,24 @@ def fit(doc: dict) -> dict:
     shadow_k = slope_through_origin([(e['fuji_step'], e['slider']) for e in evidence['shadows']])
     # Fuji documents Highlight and Shadow as mirror controls; the mirrored shadow slope is one more estimate.
     highlight_candidates = [e['per_step'] for e in evidence['highlights']] + [-shadow_k]
+    before, after = hardware['look_only'], hardware['with_sliders']
+    gains = {zone: hardware_gain(zone, after['sliders'][zone], before['jpeg_luma'], after['jpeg_luma'])
+             for zone in ('shadows', 'highlights')}
+    wb = hardware['white_balance_gains']
     return {
-        'shadow_per_step': round(shadow_k, 3),
-        'highlight_per_step': round(statistics.median(highlight_candidates), 3),
+        'shadow_per_step': round(shadow_k / gains['shadows'], 3),
+        'highlight_per_step': round(statistics.median(highlight_candidates) / gains['highlights'], 3),
         'color_per_step': round(FUJI_COLOR_CHROMA_PER_STEP / CUSTOMLUT_CHROMA_PER_STEP, 3),
+        'sony_wb_ln_per_step': {k: round(v, 4) for k, v in wb_steps_from_gains(
+            wb['daylight'], wb['daylight_a3_g1'], amber=3, green=1).items()},
+        'camera_gain': {zone: round(g, 3) for zone, g in gains.items()},
         'white_point_ev': round(white_ev, 3),
         'evidence': evidence,
         'highlight_candidates': [round(c, 3) for c in highlight_candidates],
         'notes': {
             'shadow': 'Least-squares slope over measured samples; Fuji +1 darkens, Custom-LUT +1 lifts, hence negative.',
+            'camera_gain': 'Measured on the ZV-E10: sliders act this many times stronger than the model; steps are divided by it.',
+            'sony_wb': 'From ARW white-balance gains, Daylight vs Daylight A3 G1; G-M assumed to leave R/B unchanged.',
             'highlight': 'Median of per-sample slopes and the mirrored shadow slope; DR200 samples corrected by stretching the DR100 shoulder one stop.',
             'color': 'No Fuji measurement: prism heuristic of 0.07 chroma per step over Custom-LUT 1/16 per step.',
         },
@@ -117,7 +148,7 @@ def fit(doc: dict) -> dict:
 
 
 def main() -> None:
-    result = fit(json.loads(SAMPLES_PATH.read_text()))
+    result = fit(json.loads(SAMPLES_PATH.read_text()), json.loads(HARDWARE_PATH.read_text()))
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT_PATH.write_text(json.dumps(result, indent=1) + '\n')
     print(json.dumps({k: v for k, v in result.items() if k != 'notes'}, indent=1))

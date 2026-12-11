@@ -1,11 +1,14 @@
+import math
 import unittest
 
 from fit_fuji_steps import (
     MID_LUMA,
     dr200_reference,
+    hardware_gain,
     fit_slider,
     slider_delta,
     slope_through_origin,
+    wb_steps_from_gains,
     zone_points,
 )
 
@@ -49,6 +52,17 @@ class Dr200ReferenceTest(unittest.TestCase):
         self.assertEqual(ref[:2], base[:2])
         self.assertAlmostEqual(ref[4], 0.85)
         self.assertLess(ref[2], base[2])
+
+
+class HardwareGainTest(unittest.TestCase):
+    def test_recovers_how_much_stronger_the_camera_applies_a_slider(self):
+        before = [0.10, 0.20, 0.30, 0.40, 0.70]
+        after = [y + 1.25 * slider_delta('shadows', y, -4) for y in before]
+        self.assertAlmostEqual(hardware_gain('shadows', -4, before, after), 1.25, places=3)
+
+    def test_wb_step_from_camera_gains(self):
+        steps = wb_steps_from_gains([2000, 1024, 2000], [2000 * 1.1, 1024, 2000 / 1.1], amber=1, green=0)
+        self.assertAlmostEqual(steps['amber_blue'], 2 * math.log(1.1))
 
 
 class SlopeTest(unittest.TestCase):

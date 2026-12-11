@@ -1,0 +1,86 @@
+{
+ "description": "ZV-E10 + Custom-LUT response to its tone sliders: median JPEG luma per scene-linear EV bin (0.5 EV) of two shots at identical exposure (ISO 3200, 1/100, f/5), each measured against its own ARW.",
+ "look": "Classic Chrome (fuji-complete-12), Strength 100%",
+ "ev_grid": [
+  -5.75,
+  -5.25,
+  -4.75,
+  -4.25,
+  -3.75,
+  -3.25,
+  -2.75,
+  -2.25,
+  -1.75,
+  -1.25,
+  -0.75,
+  -0.25,
+  0.25,
+  0.75,
+  1.25,
+  1.75,
+  2.25
+ ],
+ "look_only": {
+  "sliders": {
+   "highlights": 0,
+   "shadows": 0
+  },
+  "jpeg_luma": [
+   0.017,
+   0.021,
+   0.032,
+   0.056,
+   0.087,
+   0.124,
+   0.165,
+   0.24,
+   0.322,
+   0.432,
+   0.537,
+   0.65,
+   0.744,
+   0.828,
+   0.908,
+   0.967,
+   0.983
+  ]
+ },
+ "with_sliders": {
+  "sliders": {
+   "highlights": -3,
+   "shadows": -4
+  },
+  "jpeg_luma": [
+   0.004,
+   0.008,
+   0.014,
+   0.027,
+   0.048,
+   0.077,
+   0.119,
+   0.18,
+   0.256,
+   0.4,
+   0.508,
+   0.591,
+   0.672,
+   0.769,
+   0.871,
+   0.952,
+   0.992
+  ]
+ },
+ "white_balance_gains": {
+  "note": "Camera WB gains (R, G, B) from the ARW, Daylight preset; the second shot adds fine-tune A3 G1.",
+  "daylight": [
+   2772,
+   1024,
+   1880
+  ],
+  "daylight_a3_g1": [
+   2920,
+   1024,
+   1620
+  ]
+ }
+}
