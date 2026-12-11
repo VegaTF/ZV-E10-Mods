@@ -4,6 +4,21 @@ Fujifilm-style film simulation recipes for the first-generation Sony ZV-E10 (fir
 
 Work in progress. Available now: a recipe translator that turns a Fuji X Weekly style text card into Custom-LUT look and slider values plus native camera settings. Planned: in-camera film grain, Color Chrome and FX Blue.
 
+## Status
+
+| Area | State |
+|---|---|
+| Custom-LUT base install on firmware 2.03 | Working on hardware |
+| Recipe translator (`zvfuji`) | Working: text card in, settings card out |
+| Film simulations | 12 looks from Custom-LUT's `fuji-complete-12` bundle; Monochrome and Sepia fall back to Acros |
+| Highlight / Shadow | Shadow measured from Fujifilm JPEGs; Highlight estimated from limited data; H+3 and H+4 exceed the slider |
+| Color | Approximation, no Fujifilm measurement yet |
+| White balance and shift, DR, noise reduction | Mapped to native camera settings; approximate, menu names still to be checked on the camera |
+| Film grain | Planned (port of an in-camera JPEG grain stage) |
+| Color Chrome / FX Blue | Planned |
+| Clarity | Not planned |
+| On-camera validation of a full recipe | Next step |
+
 ## Requirements
 
 - Sony ZV-E10 (first generation) on firmware 2.03 with ZV-E10-Custom-LUT installed
