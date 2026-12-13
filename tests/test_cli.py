@@ -24,7 +24,7 @@ class FormatCardTest(unittest.TestCase):
         self.assertIn('Saturation +2', card)
         self.assertIn('Strength 100%', card)
         self.assertIn('White balance: Daylight, shift A2 G1', card)
-        self.assertIn('Grain Weak, Small (mode 1)', card)
+        self.assertIn('Grain Weak Small (mode 1)', card)
 
     def test_grain_moves_to_the_camera_section_once_the_camera_renders_it(self):
         recipe = Recipe(name='Test', grain_strength='Strong', grain_size='Large')

@@ -38,7 +38,7 @@ def format_card(recipe: Recipe, settings: Settings, grain_rendered: bool = GRAIN
         if grain_rendered:
             lines.append(f'  Grain file: {grain}')
         else:
-            pending.insert(0, f'Grain {recipe.grain_strength}, {recipe.grain_size} (mode {settings.grain_mode})')
+            pending.insert(0, f'Grain {grain}')
     for title, items in (('Not rendered yet', pending), ('Warnings', settings.warnings)):
         if items:
             lines += ['', title] + [f'  - {item}' for item in items]
