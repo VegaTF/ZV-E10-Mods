@@ -1,5 +1,5 @@
-/* Host tests for zvgrain. Usage: test_zvgrain <real camera JPEG>
- * Without an argument the tests that need a real JPEG are skipped.
+/* Host tests for zvgrain. Usage: test_zvgrain [camera JPEG as saved on the SD card] [output folder]
+ * Without a camera JPEG only the synthetic-frame tests run.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,10 +22,21 @@ static int checks = 0;
         }                                                             \
     } while (0)
 
+#define FIRST_MODE ZVG_WEAK_SMALL
+#define LAST_MODE ZVG_STRONG_LARGE
+#define MAX_MEAN_LUMA_SHIFT 2.0
+#define BEST_QUALITY 92
+#define LOWEST_QUALITY 78
+
+static const char *MODE_FILES[] = {"", "weak_small.jpg", "weak_large.jpg", "strong_small.jpg", "strong_large.jpg"};
+
 typedef struct {
     uint8_t *data;
     size_t len;
 } blob;
+
+static uint8_t tile[ZVG_TILE_BYTES];
+static const char *output_dir = NULL;
 
 static blob read_file(const char *path) {
     blob b = {NULL, 0};
@@ -40,216 +51,57 @@ static blob read_file(const char *path) {
     return b;
 }
 
+static void write_output(const char *name, blob b) {
+    if (!output_dir) return;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", output_dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite(b.data, 1, b.len, f);
+    fclose(f);
+}
+
 static blob copy_of(blob src) {
     blob b = {malloc(src.len), src.len};
     memcpy(b.data, src.data, src.len);
     return b;
 }
 
-static uint8_t tile[ZVG_TILE_BYTES];
-static const char *output_dir = NULL;
-
-typedef struct {
-    int ok;
-    int width;
-    int height;
-    double mean_y;
-} decoded;
-
-/* Decodes with the same baseline decoder; build.py re-checks written outputs with Pillow. */
-static decoded decode(const uint8_t *jpeg, size_t len) {
-    decoded r = {0, 0, 0, 0.0};
-    fp_jpeg_info_t info;
-    if (fp_jpeg_probe(jpeg, len, &info) != 0) return r;
-    int stride = (info.width + 15) & ~15;
-    int rows = (info.height + 15) & ~15;
-    uint8_t *y = malloc((size_t)stride * rows);
-    uint8_t *c = malloc((size_t)stride * rows);
-    fp_jdec_ctx_t *ctx = malloc(sizeof(fp_jdec_ctx_t));
-    if (fp_jpeg_decode(jpeg, len, y, stride, c, stride, ctx, &info) == 0) {
-        double sum = 0.0;
-        for (int row = 0; row < info.height; ++row)
-            for (int col = 0; col < info.width; ++col) sum += y[(size_t)row * stride + col];
-        r.ok = 1;
-        r.width = info.width;
-        r.height = info.height;
-        r.mean_y = sum / ((double)info.width * info.height);
-    }
-    free(y);
-    free(c);
-    free(ctx);
-    return r;
-}
-
-static zvg_status apply(blob *work, size_t budget, zvg_mode mode, uint32_t seed, size_t *out_len, int *quality) {
-    size_t need = zvg_scratch_bytes(work->data, work->len, budget);
-    void *scratch = need ? malloc(need) : NULL;
-    zvg_status st = zvg_apply(work->data, work->len, budget, mode, seed, tile, scratch, need, out_len, quality);
-    free(scratch);
-    return st;
-}
-
-static void write_output(const char *name, const uint8_t *data, size_t len) {
-    if (!output_dir) return;
-    char path[1024];
-    snprintf(path, sizeof path, "%s/%s", output_dir, name);
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
-    fwrite(data, 1, len, f);
-    fclose(f);
-}
-
-static void test_off_leaves_jpeg_identical(blob photo) {
-    printf("off leaves the JPEG identical\n");
-    blob work = copy_of(photo);
-    size_t out_len = 0;
-    int quality = -1;
-    zvg_status st = zvg_apply(work.data, work.len, work.len, ZVG_OFF, 1u, tile, NULL, 0, &out_len, &quality);
-    CHECK(st == ZVG_SKIPPED_OFF, "status %d", st);
-    CHECK(out_len == photo.len, "out_len %zu", out_len);
-    CHECK(quality == 0, "quality %d", quality);
-    CHECK(memcmp(work.data, photo.data, photo.len) == 0, "bytes changed");
-    free(work.data);
-}
-
-static void test_weak_small_adds_grain_within_budget(blob photo) {
-    printf("weak small adds grain within the byte budget\n");
-    decoded before = decode(photo.data, photo.len);
-    CHECK(before.ok, "fixture does not decode");
-    blob work = copy_of(photo);
-    size_t out_len = 0;
-    int quality = 0;
-    zvg_status st = apply(&work, photo.len, ZVG_WEAK_SMALL, 7u, &out_len, &quality);
-    CHECK(st == ZVG_APPLIED, "status %d", st);
-    CHECK(out_len > 0 && out_len <= photo.len, "out_len %zu of budget %zu", out_len, photo.len);
-    CHECK(quality >= 60 && quality <= 100, "quality %d", quality);
-    CHECK(out_len != photo.len || memcmp(work.data, photo.data, photo.len) != 0, "output equals input");
-    decoded after = decode(work.data, out_len);
-    CHECK(after.ok, "output does not decode");
-    CHECK(after.width == before.width && after.height == before.height, "size %dx%d vs %dx%d",
-          after.width, after.height, before.width, before.height);
-    CHECK(after.mean_y > before.mean_y - 2.0 && after.mean_y < before.mean_y + 2.0,
-          "mean luma %.2f vs %.2f", after.mean_y, before.mean_y);
-    printf("  %zu -> %zu bytes at quality %d, mean luma %.2f -> %.2f\n", photo.len, out_len, quality,
-           before.mean_y, after.mean_y);
-    free(work.data);
-}
-
-static void test_tiny_budget_is_too_large_and_untouched(blob photo) {
-    printf("a budget no quality fits is skipped and leaves the JPEG untouched\n");
-    blob work = copy_of(photo);
-    size_t out_len = 0;
-    int quality = -1;
-    zvg_status st = apply(&work, 64u * 1024u, ZVG_STRONG_SMALL, 1u, &out_len, &quality);
-    CHECK(st == ZVG_SKIPPED_TOO_LARGE, "status %d", st);
-    CHECK(out_len == photo.len && quality == 0, "out_len %zu quality %d", out_len, quality);
-    CHECK(memcmp(work.data, photo.data, photo.len) == 0, "bytes changed");
-    free(work.data);
-}
-
-static void test_truncated_scan_is_corrupt_and_untouched(blob photo) {
-    printf("a truncated scan is rejected and left untouched\n");
-    blob work = {malloc(photo.len / 2), photo.len / 2};
-    memcpy(work.data, photo.data, work.len);
-    size_t out_len = 0;
-    int quality = -1;
-    zvg_status st = apply(&work, work.len, ZVG_WEAK_SMALL, 1u, &out_len, &quality);
-    CHECK(st == ZVG_SKIPPED_CORRUPT, "status %d", st);
-    CHECK(memcmp(work.data, photo.data, work.len) == 0, "bytes changed");
-    free(work.data);
-}
-
-static void test_small_scratch_is_no_memory(blob photo) {
-    printf("scratch below zvg_scratch_bytes is refused\n");
-    blob work = copy_of(photo);
-    size_t need = zvg_scratch_bytes(work.data, work.len, work.len);
-    CHECK(need > 0, "scratch size 0");
-    void *scratch = malloc(need - 1);
-    size_t out_len = 0;
-    int quality = -1;
-    zvg_status st = zvg_apply(work.data, work.len, work.len, ZVG_WEAK_SMALL, 1u, tile, scratch, need - 1,
-                              &out_len, &quality);
-    CHECK(st == ZVG_SKIPPED_NO_MEMORY, "status %d", st);
-    CHECK(memcmp(work.data, photo.data, photo.len) == 0, "bytes changed");
-    free(scratch);
-    free(work.data);
-}
-
-static void test_non_jpeg_is_unsupported(void) {
-    printf("non-JPEG input and unknown modes are unsupported\n");
-    uint8_t png[64] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    uint8_t before[64];
-    memcpy(before, png, sizeof png);
-    size_t out_len = 0;
-    int quality = -1;
-    zvg_status st = zvg_apply(png, sizeof png, sizeof png, ZVG_WEAK_SMALL, 1u, tile, NULL, 0, &out_len, &quality);
-    CHECK(st == ZVG_SKIPPED_UNSUPPORTED, "status %d", st);
-    CHECK(memcmp(png, before, sizeof png) == 0, "bytes changed");
-    CHECK(zvg_scratch_bytes(png, sizeof png, sizeof png) == 0, "scratch for non-JPEG");
-    st = zvg_apply(png, sizeof png, sizeof png, (zvg_mode)9, 1u, tile, NULL, 0, &out_len, &quality);
-    CHECK(st == ZVG_SKIPPED_UNSUPPORTED, "unknown mode status %d", st);
-}
-
-/* Grains a copy of `photo` in a buffer of `budget` bytes (at least photo.len). */
-static blob grained_within(blob photo, size_t budget, zvg_mode mode, uint32_t seed, int *quality) {
-    blob work = {malloc(budget), photo.len};
-    memcpy(work.data, photo.data, photo.len);
-    size_t out_len = 0;
-    zvg_status st = apply(&work, budget, mode, seed, &out_len, quality);
-    CHECK(st == ZVG_APPLIED, "mode %d seed %u status %d", mode, seed, st);
-    work.len = out_len;
-    return work;
-}
-
-static blob grained(blob photo, zvg_mode mode, uint32_t seed, int *quality) {
-    return grained_within(photo, photo.len, mode, seed, quality);
-}
-
 static int same_bytes(blob a, blob b) {
     return a.len == b.len && memcmp(a.data, b.data, a.len) == 0;
 }
 
-static void test_seed_controls_the_pattern(blob photo) {
-    printf("the same seed repeats the pattern, another seed changes it\n");
-    int q;
-    blob a = grained(photo, ZVG_WEAK_SMALL, 11u, &q);
-    blob b = grained(photo, ZVG_WEAK_SMALL, 11u, &q);
-    blob c = grained(photo, ZVG_WEAK_SMALL, 12u, &q);
-    CHECK(same_bytes(a, b), "same seed differs");
-    CHECK(!same_bytes(a, c), "different seeds give identical output");
-    free(a.data);
-    free(b.data);
-    free(c.data);
+static uint32_t read32(const uint8_t *p, int little) {
+    return little ? (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24
+                  : (uint32_t)p[3] | (uint32_t)p[2] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[0] << 24;
 }
 
-/* Concatenated APPn and COM segments, in file order, up to the first SOF/SOS. */
-static blob metadata_segments(blob jpeg) {
-    blob out = {malloc(jpeg.len), 0};
+static uint16_t read16(const uint8_t *p, int little) {
+    return little ? (uint16_t)(p[0] | p[1] << 8) : (uint16_t)(p[1] | p[0] << 8);
+}
+
+/* Fixture prep: the primary image of an SD-card file, using its MPF index (CIPA DC-007).
+ * The camera holds this image in its own buffer, apart from the preview. */
+static blob main_image_of(blob file) {
     size_t pos = 2;
-    while (pos + 4 <= jpeg.len && jpeg.data[pos] == 0xFF) {
-        uint8_t marker = jpeg.data[pos + 1];
-        if (marker == 0xDA || marker == 0xC0) break;
-        size_t seg = 2u + ((size_t)jpeg.data[pos + 2] << 8 | jpeg.data[pos + 3]);
-        if ((marker >= 0xE0 && marker <= 0xEF) || marker == 0xFE) {
-            memcpy(out.data + out.len, jpeg.data + pos, seg);
-            out.len += seg;
+    while (pos + 4 <= file.len && file.data[pos] == 0xFF && file.data[pos + 1] != 0xDA) {
+        size_t seg = 2u + ((size_t)file.data[pos + 2] << 8 | file.data[pos + 3]);
+        if (file.data[pos + 1] == 0xE2 && memcmp(file.data + pos + 4, "MPF", 4) == 0) {
+            const uint8_t *tiff = file.data + pos + 8;
+            int little = tiff[0] == 'I';
+            const uint8_t *ifd = tiff + read32(tiff + 4, little);
+            for (uint16_t i = 0, n = read16(ifd, little); i < n; ++i) {
+                const uint8_t *entry = ifd + 2 + 12 * i;
+                if (read16(entry, little) == 0xB002) {
+                    const uint8_t *first = tiff + read32(entry + 8, little);
+                    blob main = {file.data, read32(first + 4, little)};
+                    return copy_of(main);
+                }
+            }
         }
         pos += seg;
     }
-    return out;
-}
-
-static void test_metadata_kept_verbatim(blob photo) {
-    printf("EXIF (with its thumbnail), XMP and MPF segments are kept byte for byte\n");
-    int q;
-    blob out = grained(photo, ZVG_STRONG_LARGE, 3u, &q);
-    blob before = metadata_segments(photo);
-    blob after = metadata_segments(out);
-    CHECK(before.len > 1000, "fixture has only %zu metadata bytes", before.len);
-    CHECK(same_bytes(before, after), "metadata %zu -> %zu bytes or content changed", before.len, after.len);
-    free(before.data);
-    free(after.data);
-    free(out.data);
+    return copy_of(file);
 }
 
 typedef struct {
@@ -275,6 +127,70 @@ static luma_plane decode_luma(blob jpeg) {
     free(c);
     free(ctx);
     return l;
+}
+
+static double mean_luma(const luma_plane *l) {
+    double sum = 0.0;
+    for (int row = 0; row < l->height; ++row)
+        for (int col = 0; col < l->width; ++col) sum += l->y[(size_t)row * l->stride + col];
+    return sum / ((double)l->width * l->height);
+}
+
+/* Concatenated APPn and COM segments, in file order, up to the first SOF/SOS. */
+static blob metadata_segments(blob jpeg) {
+    blob out = {malloc(jpeg.len), 0};
+    size_t pos = 2;
+    while (pos + 4 <= jpeg.len && jpeg.data[pos] == 0xFF) {
+        uint8_t marker = jpeg.data[pos + 1];
+        if (marker == 0xDA || marker == 0xC0) break;
+        size_t seg = 2u + ((size_t)jpeg.data[pos + 2] << 8 | jpeg.data[pos + 3]);
+        if ((marker >= 0xE0 && marker <= 0xEF) || marker == 0xFE) {
+            memcpy(out.data + out.len, jpeg.data + pos, seg);
+            out.len += seg;
+        }
+        pos += seg;
+    }
+    return out;
+}
+
+typedef struct {
+    zvg_status status;
+    blob out; /* the buffer after the call, `len` = reported length */
+    int quality;
+} result;
+
+/* Runs zvg_apply on a copy of `photo` inside a buffer of `budget` bytes (at least photo.len). */
+static result run(blob photo, size_t budget, zvg_mode mode, uint32_t seed) {
+    result r;
+    r.out.data = malloc(budget);
+    memcpy(r.out.data, photo.data, photo.len);
+    size_t need = zvg_scratch_bytes(photo.data, photo.len, budget);
+    void *scratch = need ? malloc(need) : NULL;
+    r.quality = -1;
+    r.status = zvg_apply(r.out.data, photo.len, budget, mode, seed, tile, scratch, need, &r.out.len, &r.quality);
+    free(scratch);
+    return r;
+}
+
+static void expect_untouched(result r, blob photo, zvg_status expected) {
+    CHECK(r.status == expected, "status %d, expected %d", r.status, expected);
+    CHECK(r.out.len == photo.len && r.quality == 0, "out_len %zu quality %d", r.out.len, r.quality);
+    CHECK(memcmp(r.out.data, photo.data, photo.len) == 0, "bytes changed");
+}
+
+/* ---- Synthetic frames: always run ---- */
+
+static void test_non_jpeg_is_unsupported(void) {
+    printf("non-JPEG input and unknown modes are unsupported\n");
+    uint8_t png[64] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    blob input = {png, sizeof png};
+    result r = run(input, input.len, ZVG_WEAK_SMALL, 1u);
+    expect_untouched(r, input, ZVG_SKIPPED_UNSUPPORTED);
+    free(r.out.data);
+    CHECK(zvg_scratch_bytes(png, sizeof png, sizeof png) == 0, "scratch for non-JPEG");
+    r = run(input, input.len, (zvg_mode)9, 1u);
+    expect_untouched(r, input, ZVG_SKIPPED_UNSUPPORTED);
+    free(r.out.data);
 }
 
 typedef struct {
@@ -309,7 +225,7 @@ static grain_stats residual_stats(const luma_plane *orig, blob out) {
     return g;
 }
 
-/* Flat mid-grey 4:2:2 frame at quality 100: the residual after grain is then grain alone. */
+/* Flat 4:2:2 frame at quality 100: the residual after grain is then grain alone. */
 static blob flat_grey_jpeg(int width, int height, uint8_t luma) {
     size_t plane = (size_t)width * (size_t)height;
     uint8_t *y = malloc(plane);
@@ -330,14 +246,13 @@ static void test_modes_differ_like_fuji_grain(void) {
     blob flat = flat_grey_jpeg(3008, 2000, 118);
     CHECK(flat.len > 0, "synthetic frame did not encode");
     luma_plane orig = decode_luma(flat);
-    static const char *names[] = {"", "weak small", "weak large", "strong small", "strong large"};
-    grain_stats st[5];
-    for (int mode = ZVG_WEAK_SMALL; mode <= ZVG_STRONG_LARGE; ++mode) {
-        int q = 0;
-        blob out = grained_within(flat, 3008u * 2000u * 2u, (zvg_mode)mode, 5u, &q);
-        st[mode] = residual_stats(&orig, out);
-        printf("  %-12s q%d  hf energy %6.2f  lag-4 corr %.3f\n", names[mode], q, st[mode].hf_energy, st[mode].lag4);
-        free(out.data);
+    grain_stats st[LAST_MODE + 1];
+    for (int mode = FIRST_MODE; mode <= LAST_MODE; ++mode) {
+        result r = run(flat, 3008u * 2000u * 2u, (zvg_mode)mode, 5u);
+        CHECK(r.status == ZVG_APPLIED, "mode %d status %d", mode, r.status);
+        st[mode] = residual_stats(&orig, r.out);
+        printf("  %-16s hf energy %6.2f  lag-4 corr %.3f\n", MODE_FILES[mode], st[mode].hf_energy, st[mode].lag4);
+        free(r.out.data);
     }
     CHECK(st[ZVG_STRONG_SMALL].hf_energy > 1.5 * st[ZVG_WEAK_SMALL].hf_energy, "strong small not rougher");
     CHECK(st[ZVG_STRONG_LARGE].hf_energy > 1.5 * st[ZVG_WEAK_LARGE].hf_energy, "strong large not rougher");
@@ -347,17 +262,127 @@ static void test_modes_differ_like_fuji_grain(void) {
     free(flat.data);
 }
 
-/* Every mode on the real frame, written out for a visual check. */
-static void test_every_mode_applies_to_camera_jpeg(blob photo) {
-    printf("every mode applies to a camera JPEG\n");
-    static const char *files[] = {"", "weak_small.jpg", "weak_large.jpg", "strong_small.jpg", "strong_large.jpg"};
-    for (int mode = ZVG_WEAK_SMALL; mode <= ZVG_STRONG_LARGE; ++mode) {
-        int q = 0;
-        blob out = grained(photo, (zvg_mode)mode, 5u, &q);
-        printf("  %s: %zu bytes at q%d\n", files[mode], out.len, q);
-        write_output(files[mode], out.data, out.len);
-        free(out.data);
+/* ---- Camera JPEG ---- */
+
+static void test_sd_file_with_preview_is_left_alone(blob file) {
+    printf("a file that also holds its MPF preview is refused, not silently cut\n");
+    result r = run(file, file.len, ZVG_WEAK_SMALL, 1u);
+    expect_untouched(r, file, ZVG_SKIPPED_UNSUPPORTED);
+    free(r.out.data);
+}
+
+static void test_off_leaves_jpeg_identical(blob photo) {
+    printf("off leaves the JPEG identical\n");
+    result r = run(photo, photo.len, ZVG_OFF, 1u);
+    expect_untouched(r, photo, ZVG_SKIPPED_OFF);
+    free(r.out.data);
+}
+
+static void test_every_mode_keeps_frame_quality_and_metadata(blob photo) {
+    printf("every mode: same frame, best quality, metadata byte for byte, grain added\n");
+    luma_plane before = decode_luma(photo);
+    CHECK(before.width > 0, "fixture does not decode");
+    double before_mean = mean_luma(&before);
+    blob meta_before = metadata_segments(photo);
+    CHECK(meta_before.len > 1000, "fixture has only %zu metadata bytes", meta_before.len);
+    for (int mode = FIRST_MODE; mode <= LAST_MODE; ++mode) {
+        result r = run(photo, photo.len, (zvg_mode)mode, 7u);
+        CHECK(r.status == ZVG_APPLIED, "mode %d status %d", mode, r.status);
+        CHECK(r.out.len > 0 && r.out.len <= photo.len, "mode %d out_len %zu", mode, r.out.len);
+        CHECK(r.quality == BEST_QUALITY, "mode %d quality %d", mode, r.quality);
+        CHECK(!same_bytes(r.out, photo), "mode %d output equals input", mode);
+        luma_plane after = decode_luma(r.out);
+        CHECK(after.width == before.width && after.height == before.height, "mode %d size %dx%d", mode,
+              after.width, after.height);
+        double after_mean = after.width ? mean_luma(&after) : 0.0;
+        CHECK(after_mean > before_mean - MAX_MEAN_LUMA_SHIFT && after_mean < before_mean + MAX_MEAN_LUMA_SHIFT,
+              "mode %d mean luma %.2f vs %.2f", mode, after_mean, before_mean);
+        blob meta_after = metadata_segments(r.out);
+        CHECK(same_bytes(meta_before, meta_after), "mode %d metadata changed", mode);
+        printf("  %-16s %zu -> %zu bytes at q%d, mean luma %.2f -> %.2f\n", MODE_FILES[mode], photo.len, r.out.len,
+               r.quality, before_mean, after_mean);
+        write_output(MODE_FILES[mode], r.out);
+        free(meta_after.data);
+        free(after.y);
+        free(r.out.data);
     }
+    free(meta_before.data);
+    free(before.y);
+}
+
+static void test_tight_budget_steps_down_one_quality(blob photo) {
+    printf("a budget just below the best-quality result steps down one quality, no further\n");
+    result best = run(photo, photo.len, ZVG_STRONG_SMALL, 2u);
+    CHECK(best.status == ZVG_APPLIED && best.quality == BEST_QUALITY, "baseline status %d q%d", best.status,
+          best.quality);
+    size_t budget = best.out.len - 1;
+    free(best.out.data);
+    blob work = copy_of(photo);
+    size_t need = zvg_scratch_bytes(work.data, work.len, budget);
+    void *scratch = malloc(need);
+    size_t out_len = 0;
+    int quality = -1;
+    zvg_status st = zvg_apply(work.data, work.len, budget, ZVG_STRONG_SMALL, 2u, tile, scratch, need, &out_len,
+                              &quality);
+    CHECK(st == ZVG_APPLIED, "status %d", st);
+    CHECK(quality < BEST_QUALITY && quality > LOWEST_QUALITY, "quality %d", quality);
+    CHECK(out_len <= budget, "out_len %zu over budget %zu", out_len, budget);
+    printf("  budget %zu -> %zu bytes at q%d\n", budget, out_len, quality);
+    free(scratch);
+    free(work.data);
+}
+
+static void test_budget_below_lowest_quality_is_too_large(blob photo) {
+    printf("a budget no allowed quality fits is skipped and leaves the JPEG untouched\n");
+    blob work = copy_of(photo);
+    size_t budget = 64u * 1024u;
+    size_t need = zvg_scratch_bytes(work.data, work.len, budget);
+    void *scratch = malloc(need);
+    size_t out_len = 0;
+    int quality = -1;
+    zvg_status st = zvg_apply(work.data, work.len, budget, ZVG_STRONG_SMALL, 1u, tile, scratch, need, &out_len,
+                              &quality);
+    CHECK(st == ZVG_SKIPPED_TOO_LARGE, "status %d", st);
+    CHECK(out_len == photo.len && quality == 0, "out_len %zu quality %d", out_len, quality);
+    CHECK(same_bytes(work, photo), "bytes changed");
+    free(scratch);
+    free(work.data);
+}
+
+static void test_truncated_scan_is_corrupt_and_untouched(blob photo) {
+    printf("a truncated scan is rejected and left untouched\n");
+    blob half = {photo.data, photo.len / 2};
+    result r = run(half, half.len, ZVG_WEAK_SMALL, 1u);
+    expect_untouched(r, half, ZVG_SKIPPED_CORRUPT);
+    free(r.out.data);
+}
+
+static void test_small_scratch_is_no_memory(blob photo) {
+    printf("scratch below zvg_scratch_bytes is refused\n");
+    blob work = copy_of(photo);
+    size_t need = zvg_scratch_bytes(work.data, work.len, work.len);
+    CHECK(need > 0, "scratch size 0");
+    void *scratch = malloc(need - 1);
+    size_t out_len = 0;
+    int quality = -1;
+    zvg_status st = zvg_apply(work.data, work.len, work.len, ZVG_WEAK_SMALL, 1u, tile, scratch, need - 1,
+                              &out_len, &quality);
+    CHECK(st == ZVG_SKIPPED_NO_MEMORY, "status %d", st);
+    CHECK(same_bytes(work, photo), "bytes changed");
+    free(scratch);
+    free(work.data);
+}
+
+static void test_seed_controls_the_pattern(blob photo) {
+    printf("the same seed repeats the pattern, another seed changes it\n");
+    result a = run(photo, photo.len, ZVG_WEAK_SMALL, 11u);
+    result b = run(photo, photo.len, ZVG_WEAK_SMALL, 11u);
+    result c = run(photo, photo.len, ZVG_WEAK_SMALL, 12u);
+    CHECK(same_bytes(a.out, b.out), "same seed differs");
+    CHECK(!same_bytes(a.out, c.out), "different seeds give identical output");
+    free(a.out.data);
+    free(b.out.data);
+    free(c.out.data);
 }
 
 int main(int argc, char **argv) {
@@ -370,21 +395,24 @@ int main(int argc, char **argv) {
     if (argc < 2) {
         printf("SKIP: no camera JPEG given; real-photo tests not run\n");
     } else {
-        blob photo = read_file(argv[1]);
-        if (!photo.data) {
+        blob file = read_file(argv[1]);
+        if (!file.data) {
             printf("cannot read %s\n", argv[1]);
             return 2;
         }
         if (argc > 2) output_dir = argv[2];
+        blob photo = main_image_of(file);
+        CHECK(photo.len < file.len, "fixture has no MPF preview after the main image");
+        test_sd_file_with_preview_is_left_alone(file);
         test_off_leaves_jpeg_identical(photo);
-        test_weak_small_adds_grain_within_budget(photo);
-        test_tiny_budget_is_too_large_and_untouched(photo);
+        test_every_mode_keeps_frame_quality_and_metadata(photo);
+        test_tight_budget_steps_down_one_quality(photo);
+        test_budget_below_lowest_quality_is_too_large(photo);
         test_truncated_scan_is_corrupt_and_untouched(photo);
         test_small_scratch_is_no_memory(photo);
         test_seed_controls_the_pattern(photo);
-        test_metadata_kept_verbatim(photo);
-        test_every_mode_applies_to_camera_jpeg(photo);
         free(photo.data);
+        free(file.data);
     }
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

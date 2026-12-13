@@ -6,11 +6,24 @@
 #include "fp_jpeg.h"
 #include "zvgrain_presets.h"
 
-/* Encoder qualities tried in order until the result fits the byte budget. */
-static const int QUALITY_LADDER[] = {92, 78, 65};
+/* Encoder qualities tried in order until the result fits the byte budget; the floor keeps the
+ * result near Sony's Fine/Extra Fine, below it the frame is left without grain. */
+static const int QUALITY_LADDER[] = {92, 85, 78};
 #define QUALITY_STEPS ((int)(sizeof(QUALITY_LADDER) / sizeof(QUALITY_LADDER[0])))
-/* Grain texture period across the image width, in tile texels per pixel (FilmPost constant). */
-#define GRAIN_SPAN_NUM (256u * 5200u * 115u)
+/* Tile texels per pixel = TILE_SPAN_Q16 / (width * scale_q8 / 256), in Q16 (FilmPost constant). */
+#define TILE_SPAN_Q16 (256u * 5200u * 115u)
+#define MIN_STEP_Q16 4096u        /* at most 16 pixels per texel */
+#define MAX_STEP_Q16 (128u << 16) /* at most 128 texels per pixel */
+
+#define TILE_SHIFT 8u
+#define TILE_MASK (ZVG_TILE_DIM - 1u)
+#define COARSE_MASK (ZVG_TILE_DIM / 2u - 1u) /* the coarse noise layer is half the tile size */
+#define TILE_MIN 24 /* keeps rare noise peaks from producing isolated black or white specks */
+#define TILE_MAX 232
+#define TILE_POS_MASK 0x00FFFFFFu /* random tile origin, in Q8 texels */
+
+/* Outcome of one decode -> grain -> encode pass. */
+typedef enum { PASS_FITS, PASS_TOO_LARGE, PASS_CORRUPT } pass_result;
 
 static uint32_t hash2d(uint32_t x, uint32_t y) {
     uint32_t h = (x * 0x9E3779B1u) ^ (y * 0x85EBCA77u) ^ 0xC2B2AE3Du;
@@ -32,10 +45,10 @@ void zvg_init_tile(uint8_t tile[ZVG_TILE_BYTES], void *work) {
     int32_t *filtered = raw + ZVG_TILE_BYTES;
 
     for (uint32_t y = 0u; y < ZVG_TILE_DIM; ++y) {
-        uint32_t cy0 = y >> 1, cy1 = (cy0 + 1u) & 127u;
+        uint32_t cy0 = y >> 1, cy1 = (cy0 + 1u) & COARSE_MASK;
         int32_t fy = (int32_t)(y & 1u);
         for (uint32_t x = 0u; x < ZVG_TILE_DIM; ++x) {
-            uint32_t cx0 = x >> 1, cx1 = (cx0 + 1u) & 127u;
+            uint32_t cx0 = x >> 1, cx1 = (cx0 + 1u) & COARSE_MASK;
             int32_t fx = (int32_t)(x & 1u);
             int32_t c0 = hash_byte(cx0, cy0) * (2 - fx) + hash_byte(cx1, cy0) * fx;
             int32_t c1 = hash_byte(cx0, cy1) * (2 - fx) + hash_byte(cx1, cy1) * fx;
@@ -52,17 +65,18 @@ void zvg_init_tile(uint8_t tile[ZVG_TILE_BYTES], void *work) {
             int32_t s = 0;
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx)
-                    s += raw[((y + dy) & 255) * ZVG_TILE_DIM + ((x + dx) & 255)];
+                    s += raw[((y + dy) & TILE_MASK) * ZVG_TILE_DIM + ((x + dx) & TILE_MASK)];
+            /* 3x3 box mean (/9) with FilmPost's 11/4 contrast gain: s * 11 / 36. */
             int32_t v = s >= 0 ? (int32_t)fp_udiv((uint32_t)(s * 11), 36u)
                                : -(int32_t)fp_udiv((uint32_t)(-s * 11), 36u);
             filtered[y * ZVG_TILE_DIM + x] = v;
             total += v;
         }
     }
-    int32_t mean = total >= 0 ? (int32_t)(total >> 16) : -(int32_t)((-total) >> 16);
+    int32_t mean = total >= 0 ? (int32_t)(total / ZVG_TILE_BYTES) : -(int32_t)((-total) / ZVG_TILE_BYTES);
     for (size_t i = 0; i < ZVG_TILE_BYTES; ++i) {
         int32_t v = 128 + filtered[i] - mean;
-        tile[i] = (uint8_t)(v < 24 ? 24 : v > 232 ? 232 : v);
+        tile[i] = (uint8_t)(v < TILE_MIN ? TILE_MIN : v > TILE_MAX ? TILE_MAX : v);
     }
 }
 
@@ -87,8 +101,8 @@ static void rgb_to_ycbcr(const uint8_t rgb[3], uint8_t *y, uint8_t *cb, uint8_t 
 
 /* Tile row at a fractional (Q8) vertical position, linearly interpolated. */
 static void grain_row(const uint8_t *tile, uint32_t y_q8, uint8_t out[ZVG_TILE_DIM]) {
-    uint32_t y0 = (y_q8 >> 8) & 255u, y1 = (y0 + 1u) & 255u, fy = y_q8 & 255u;
-    const uint8_t *r0 = tile + (y0 << 8), *r1 = tile + (y1 << 8);
+    uint32_t y0 = (y_q8 >> 8) & TILE_MASK, y1 = (y0 + 1u) & TILE_MASK, fy = y_q8 & 255u;
+    const uint8_t *r0 = tile + (y0 << TILE_SHIFT), *r1 = tile + (y1 << TILE_SHIFT);
     for (int i = 0; i < ZVG_TILE_DIM; ++i)
         out[i] = (uint8_t)((r0[i] * (256u - fy) + r1[i] * fy + 128u) >> 8);
 }
@@ -125,7 +139,7 @@ static void grain_strip(const grain_job *job, uint8_t *ys, uint8_t *cs, int stri
                     uint8_t rgb[3];
                     ycbcr_to_rgb(yrow[sy][px], cb, cr, rgb);
                     uint32_t xq = job->x_q8[px];
-                    uint32_t x0 = (xq >> 8) & 255u, x1 = (x0 + 1u) & 255u, fx = xq & 255u;
+                    uint32_t x0 = (xq >> 8) & TILE_MASK, x1 = (x0 + 1u) & TILE_MASK, fx = xq & 255u;
                     int32_t grain = (int32_t)((g_rows[sy][x0] * (256u - fx) + g_rows[sy][x1] * fx + 128u) >> 8) - 128;
                     uint32_t luma = (54u * rgb[0] + 183u * rgb[1] + 18u * rgb[2] + 128u) >> 8;
                     int32_t weight = job->preset->weight[luma > 255u ? 255u : luma];
@@ -205,11 +219,11 @@ size_t zvg_scratch_bytes(const uint8_t *jpeg, size_t len, size_t budget) {
 /* Grain offsets change with the seed so consecutive shots never share a texture. */
 static void place_grain(grain_job *job, uint32_t seed, uint32_t *x_q8) {
     uint32_t denom = ((uint32_t)job->width * job->preset->scale_q8 + 128u) >> 8;
-    uint32_t step = fp_udiv(GRAIN_SPAN_NUM + (denom >> 1), denom ? denom : 1u);
-    job->step_q16 = step < 4096u ? 4096u : step > (128u << 16) ? (128u << 16) : step;
+    uint32_t step = fp_udiv(TILE_SPAN_Q16 + (denom >> 1), denom ? denom : 1u);
+    job->step_q16 = step < MIN_STEP_Q16 ? MIN_STEP_Q16 : step > MAX_STEP_Q16 ? MAX_STEP_Q16 : step;
     uint32_t h = hash2d(seed, seed * 0x9E3779B9u);
-    uint32_t ax = h & 0x00FFFFFFu;
-    job->oy_q16 = (h >> 8) & 0x00FFFFFFu;
+    uint32_t ax = h & TILE_POS_MASK;
+    job->oy_q16 = (h >> 8) & TILE_POS_MASK;
     for (int x = 0; x < job->width; ++x) {
         x_q8[x] = ax >> 8;
         ax += job->step_q16;
@@ -217,26 +231,76 @@ static void place_grain(grain_job *job, uint32_t seed, uint32_t *x_q8) {
     job->x_q8 = x_q8;
 }
 
-/* One full decode -> grain -> encode pass at one quality. 1 = fits, 0 = too large, -1 = corrupt. */
-static int encode_pass(const uint8_t *jpeg, size_t len, size_t budget, int quality, const fp_jpeg_info_t *info,
-                       const scratch_layout *l, const grain_job *job, size_t *size) {
+/* One full decode -> grain -> encode pass at one quality. */
+static pass_result encode_pass(const uint8_t *jpeg, size_t len, size_t budget, int quality,
+                               const fp_jpeg_info_t *info, const scratch_layout *l, const grain_job *job,
+                               size_t *size) {
     fp_jpeg_info_t check;
     if (fp_jdec_begin(jpeg, len, l->dec, &check) != 0 || check.width != info->width ||
         check.height != info->height || check.is_420 != info->is_420)
-        return -1;
+        return PASS_CORRUPT;
     if (fp_jenc_begin(info->width, info->height, info->is_420, quality, info->has_soi, jpeg, len, l->out,
                       budget, l->enc) != 0)
-        return 0;
+        return PASS_TOO_LARGE;
     int mcu_h = info->is_420 ? 16 : 8;
     for (int my = 0; my < l->dec->mcus_y; ++my) {
-        if (fp_jdec_decode_mcu_row(l->dec, my, l->y_strip, l->stride, l->c_strip, l->stride, 0) != 0) return -1;
+        if (fp_jdec_decode_mcu_row(l->dec, my, l->y_strip, l->stride, l->c_strip, l->stride, 0) != 0)
+            return PASS_CORRUPT;
         int y_start = my * mcu_h;
         int rows = info->height - y_start < mcu_h ? info->height - y_start : mcu_h;
         grain_strip(job, l->y_strip, l->c_strip, l->stride, y_start, rows);
-        if (fp_jenc_encode_mcu_row(l->enc, l->y_strip, l->stride, l->c_strip, l->stride) != 0) return 0;
+        if (fp_jenc_encode_mcu_row(l->enc, l->y_strip, l->stride, l->c_strip, l->stride) != 0)
+            return PASS_TOO_LARGE;
     }
     *size = fp_jenc_finish(l->enc);
-    return *size > 0u && *size <= budget;
+    return *size > 0u && *size <= budget ? PASS_FITS : PASS_TOO_LARGE;
+}
+
+static uint32_t read_u32(const uint8_t *p, int little) {
+    return little ? (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24
+                  : (uint32_t)p[3] | (uint32_t)p[2] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[0] << 24;
+}
+
+static uint32_t read_u16(const uint8_t *p, int little) {
+    return little ? (uint32_t)p[0] | (uint32_t)p[1] << 8 : (uint32_t)p[1] | (uint32_t)p[0] << 8;
+}
+
+#define MPF_ENTRY_TAG 0xB002u
+#define MPF_ENTRY_BYTES 16u
+
+/* True when the APP2 MPF index (CIPA DC-007) places a secondary image, such as the camera's
+ * preview, inside jpeg[0..len). Re-encoding would cut it off and leave the index pointing past
+ * the end, so such a buffer is left alone. Malformed indexes count as no secondary image. */
+static int holds_secondary_image(const uint8_t *jpeg, size_t len) {
+    size_t pos = 2u;
+    while (pos + 4u <= len && jpeg[pos] == 0xFFu && jpeg[pos + 1u] != 0xDAu) {
+        size_t seg = 2u + read_u16(jpeg + pos + 2u, 0);
+        if (pos + seg > len) return 0;
+        if (jpeg[pos + 1u] == 0xE2u && seg >= 16u && jpeg[pos + 4u] == 'M' && jpeg[pos + 5u] == 'P' &&
+            jpeg[pos + 6u] == 'F' && jpeg[pos + 7u] == 0u) {
+            const uint8_t *tiff = jpeg + pos + 8u;
+            size_t tiff_len = seg - 8u;
+            size_t base = pos + 8u;
+            int little = tiff[0] == 'I';
+            size_t ifd = read_u32(tiff + 4u, little);
+            if (ifd + 2u > tiff_len) return 0;
+            uint32_t count = read_u16(tiff + ifd, little);
+            for (uint32_t i = 0u; i < count && ifd + 2u + 12u * (i + 1u) <= tiff_len; ++i) {
+                const uint8_t *tag = tiff + ifd + 2u + 12u * i;
+                if (read_u16(tag, little) != MPF_ENTRY_TAG) continue;
+                size_t bytes = read_u32(tag + 4u, little);
+                size_t at = read_u32(tag + 8u, little);
+                if (at > tiff_len || bytes > tiff_len - at) return 0;
+                for (size_t e = MPF_ENTRY_BYTES; e + MPF_ENTRY_BYTES <= bytes; e += MPF_ENTRY_BYTES) {
+                    size_t offset = read_u32(tiff + at + e + 8u, little);
+                    if (offset != 0u && offset < len - base) return 1;
+                }
+            }
+            return 0;
+        }
+        pos += seg;
+    }
+    return 0;
 }
 
 zvg_status zvg_apply(uint8_t *jpeg, size_t len, size_t budget, zvg_mode mode, uint32_t seed,
@@ -246,7 +310,8 @@ zvg_status zvg_apply(uint8_t *jpeg, size_t len, size_t budget, zvg_mode mode, ui
     *quality = 0;
     if (mode == ZVG_OFF) return ZVG_SKIPPED_OFF;
     fp_jpeg_info_t info;
-    if (mode < ZVG_WEAK_SMALL || mode > ZVG_STRONG_LARGE || fp_jpeg_probe(jpeg, len, &info) != 0)
+    if (mode < ZVG_WEAK_SMALL || mode > ZVG_STRONG_LARGE || fp_jpeg_probe(jpeg, len, &info) != 0 ||
+        holds_secondary_image(jpeg, len))
         return ZVG_SKIPPED_UNSUPPORTED;
     scratch_plan plan = plan_scratch(&info, budget);
     if (!scratch || scratch_len < plan.total) return ZVG_SKIPPED_NO_MEMORY;
@@ -256,9 +321,9 @@ zvg_status zvg_apply(uint8_t *jpeg, size_t len, size_t budget, zvg_mode mode, ui
     place_grain(&job, seed, l.x_q8);
     for (int step = 0; step < QUALITY_STEPS; ++step) {
         size_t size = 0u;
-        int result = encode_pass(jpeg, len, budget, QUALITY_LADDER[step], &info, &l, &job, &size);
-        if (result < 0) return ZVG_SKIPPED_CORRUPT;
-        if (result > 0) {
+        pass_result pass = encode_pass(jpeg, len, budget, QUALITY_LADDER[step], &info, &l, &job, &size);
+        if (pass == PASS_CORRUPT) return ZVG_SKIPPED_CORRUPT;
+        if (pass == PASS_FITS) {
             fp_memcpy(jpeg, l.out, size);
             *out_len = size;
             *quality = QUALITY_LADDER[step];

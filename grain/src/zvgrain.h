@@ -23,9 +23,9 @@ typedef enum {
 typedef enum {
     ZVG_APPLIED = 0,
     ZVG_SKIPPED_OFF,
-    ZVG_SKIPPED_UNSUPPORTED, /* not a baseline 8-bit YCbCr JPEG, or unknown mode */
+    ZVG_SKIPPED_UNSUPPORTED, /* not baseline 8-bit YCbCr, unknown mode, or MPF images inside */
     ZVG_SKIPPED_CORRUPT,     /* header parsed but the entropy-coded data does not decode */
-    ZVG_SKIPPED_TOO_LARGE,   /* no quality step fits the byte budget */
+    ZVG_SKIPPED_TOO_LARGE,   /* not even the lowest allowed quality (78) fits the budget */
     ZVG_SKIPPED_NO_MEMORY,   /* scratch smaller than zvg_scratch_bytes() */
 } zvg_status;
 
